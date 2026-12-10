@@ -106,6 +106,23 @@ type PreemptionLimitSpec struct {
 	// +optional
 	PreempteeClusterQueueSelector *metav1.LabelSelector `json:"preempteeClusterQueueSelector,omitempty"`
 
+	// ruleNames restricts the limit to specific rule names within matching PreemptionConfigs.
+	// Preemption rules are evaluated by trigger tier (Always, InsufficientQuota,
+	// QuotaFeasibleAndInsufficientTopology) and in spec.rules order within each tier.
+	// When a candidate matches multiple rules, Kueue uses the first matching rule in
+	// order that satisfies all applicable limits, falling back to the next matching rule
+	// if an earlier rule is blocked.
+	// If not set, it applies to all rules.
+	//
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+	RuleNames []string `json:"ruleNames,omitempty"`
+
 	// limit defines how many preemption events can occur within the given time window.
 	// An event is defined as a confirmed (preemptor, preemptee) eviction pair.
 	// Setting limit to 0 blocks all matching preemptions under this limit.

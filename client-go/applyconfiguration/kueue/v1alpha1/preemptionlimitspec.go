@@ -39,6 +39,14 @@ type PreemptionLimitSpecApplyConfiguration struct {
 	// preempteeClusterQueueSelector selects ClusterQueues of preemptee workloads to which this limit applies.
 	// If not set, this limit applies to preemptee workloads from all ClusterQueues.
 	PreempteeClusterQueueSelector *v1.LabelSelectorApplyConfiguration `json:"preempteeClusterQueueSelector,omitempty"`
+	// ruleNames restricts the limit to specific rule names within matching PreemptionConfigs.
+	// Preemption rules are evaluated by trigger tier (Always, InsufficientQuota,
+	// QuotaFeasibleAndInsufficientTopology) and in spec.rules order within each tier.
+	// When a candidate matches multiple rules, Kueue uses the first matching rule in
+	// order that satisfies all applicable limits, falling back to the next matching rule
+	// if an earlier rule is blocked.
+	// If not set, it applies to all rules.
+	RuleNames []string `json:"ruleNames,omitempty"`
 	// limit defines how many preemption events can occur within the given time window.
 	// An event is defined as a confirmed (preemptor, preemptee) eviction pair.
 	// Setting limit to 0 blocks all matching preemptions under this limit.
@@ -83,6 +91,16 @@ func (b *PreemptionLimitSpecApplyConfiguration) WithPreemptorClusterQueueSelecto
 // If called multiple times, the PreempteeClusterQueueSelector field is set to the value of the last call.
 func (b *PreemptionLimitSpecApplyConfiguration) WithPreempteeClusterQueueSelector(value *v1.LabelSelectorApplyConfiguration) *PreemptionLimitSpecApplyConfiguration {
 	b.PreempteeClusterQueueSelector = value
+	return b
+}
+
+// WithRuleNames adds the given value to the RuleNames field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the RuleNames field.
+func (b *PreemptionLimitSpecApplyConfiguration) WithRuleNames(values ...string) *PreemptionLimitSpecApplyConfiguration {
+	for i := range values {
+		b.RuleNames = append(b.RuleNames, values[i])
+	}
 	return b
 }
 

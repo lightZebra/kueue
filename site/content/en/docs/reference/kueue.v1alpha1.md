@@ -1428,6 +1428,19 @@ If not set, this limit applies to preempting workloads from all ClusterQueues.</
 If not set, this limit applies to preemptee workloads from all ClusterQueues.</p>
 </td>
 </tr>
+<tr><td><code>ruleNames</code><br/>
+<code>[]string</code>
+</td>
+<td>
+   <p>ruleNames restricts the limit to specific rule names within matching PreemptionConfigs.
+Preemption rules are evaluated by trigger tier (Always, InsufficientQuota,
+QuotaFeasibleAndInsufficientTopology) and in spec.rules order within each tier.
+When a candidate matches multiple rules, Kueue uses the first matching rule in
+order that satisfies all applicable limits, falling back to the next matching rule
+if an earlier rule is blocked.
+If not set, it applies to all rules.</p>
+</td>
+</tr>
 <tr><td><code>limit</code> <B>[Required]</B><br/>
 <code>int32</code>
 </td>
