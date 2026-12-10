@@ -109,3 +109,40 @@ func TestInOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestHas(t *testing.T) {
+	cases := map[string]struct {
+		groups *OrderedGroups[string, int]
+		key    string
+		want   bool
+	}{
+		"empty groups": {
+			groups: NewOrderedGroups[string, int](),
+			key:    "missing",
+			want:   false,
+		},
+		"existing key": {
+			groups: &OrderedGroups[string, int]{
+				groups:         map[string][]int{"existing": {10}},
+				insertionOrder: []string{"existing"},
+			},
+			key:  "existing",
+			want: true,
+		},
+		"missing key": {
+			groups: &OrderedGroups[string, int]{
+				groups:         map[string][]int{"existing": {10}},
+				insertionOrder: []string{"existing"},
+			},
+			key:  "missing",
+			want: false,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := tc.groups.Has(tc.key); got != tc.want {
+				t.Errorf("Has(%q) = %v, want %v", tc.key, got, tc.want)
+			}
+		})
+	}
+}

@@ -67,6 +67,9 @@ func TestPreemptionEvaluatorPreemptionLimits(t *testing.T) {
 		Rule("any-cluster-queue-rule", kueuealpha.InsufficientQuota,
 			utiltestingalpha.MakeCandidateSelector(kueuealpha.AnyClusterQueue).Obj(),
 		).
+		Rule("second-any-cluster-queue-rule", kueuealpha.InsufficientQuota,
+			utiltestingalpha.MakeCandidateSelector(kueuealpha.AnyClusterQueue).Obj(),
+		).
 		Obj()
 	unitWl := *utiltestingapi.MakeWorkload("unit", "").Request(corev1.ResourceCPU, "1")
 	globalLimit := utiltestingalpha.MakePreemptionLimit("global", kueuealpha.GlobalLimitAggregation).
@@ -75,6 +78,16 @@ func TestPreemptionEvaluatorPreemptionLimits(t *testing.T) {
 	perPreempteeCQLimit := utiltestingalpha.MakePreemptionLimit("per-preemptee-cq", kueuealpha.ByPreempteeCQLimitAggregation).
 		UID("per-preemptee-cq-uid").
 		WindowSeconds(windowSeconds)
+	lowTierRuleLimit10 := utiltestingalpha.MakePreemptionLimit("low-tier-limit", kueuealpha.GlobalLimitAggregation).
+		WindowSeconds(windowSeconds).RuleNames("low-tier-rule").Limit(10).Obj()
+	lowTierRuleLimit1 := utiltestingalpha.MakePreemptionLimit("low-tier-limit", kueuealpha.GlobalLimitAggregation).
+		WindowSeconds(windowSeconds).RuleNames("low-tier-rule").Limit(1).Obj()
+	anyCQRuleLimit10 := utiltestingalpha.MakePreemptionLimit("any-cq-limit", kueuealpha.GlobalLimitAggregation).
+		WindowSeconds(windowSeconds).RuleNames("any-cluster-queue-rule").Limit(10).Obj()
+	firstRuleLimit := utiltestingalpha.MakePreemptionLimit("first-rule-limit", kueuealpha.GlobalLimitAggregation).
+		WindowSeconds(windowSeconds).RuleNames("any-cluster-queue-rule").Limit(1).Obj()
+	secondRuleLimit := utiltestingalpha.MakePreemptionLimit("second-rule-limit", kueuealpha.GlobalLimitAggregation).
+		WindowSeconds(windowSeconds).RuleNames("second-any-cluster-queue-rule").Limit(1).Obj()
 	globalConsumed := policy.NewConsumedLimit(globalLimit.Obj(), policy.GlobalAggregationKey)
 	perPreempteeCQAConsumed := policy.NewConsumedLimit(perPreempteeCQLimit.Obj(), "a")
 	perPreempteeCQBConsumed := policy.NewConsumedLimit(perPreempteeCQLimit.Obj(), "b")
@@ -133,6 +146,37 @@ func TestPreemptionEvaluatorPreemptionLimits(t *testing.T) {
 			},
 			want: map[string]policy.ConsumedLimits{
 				"/a1": nil,
+			},
+		},
+		"limits with ruleNames only apply to matching rules": {
+			preemptionLimits: []kueuealpha.PreemptionLimit{
+				*lowTierRuleLimit10,
+				*anyCQRuleLimit10,
+				*utiltestingalpha.MakePreemptionLimit("other-rule-limit", kueuealpha.GlobalLimitAggregation).
+					WindowSeconds(windowSeconds).RuleNames("other-rule").Limit(0).Obj(),
+			},
+			admitted: []kueue.Workload{
+				*unitWl.Clone().Name("a1").Label("tier", "low").SimpleReserveQuota("a", "default", now).Obj(),
+				*unitWl.Clone().Name("a2").SimpleReserveQuota("a", "default", now).Obj(),
+			},
+			want: map[string]policy.ConsumedLimits{
+				"/a1": {"low-tier-limit": policy.NewConsumedLimit(lowTierRuleLimit10, policy.GlobalAggregationKey)},
+				"/a2": {"any-cq-limit": policy.NewConsumedLimit(anyCQRuleLimit10, policy.GlobalAggregationKey)},
+			},
+		},
+		"candidate matching multiple rules only consumes and respects limits of the first matching rule": {
+			preemptionLimits: []kueuealpha.PreemptionLimit{
+				*firstRuleLimit,
+				*secondRuleLimit,
+			},
+			admitted: []kueue.Workload{
+				*unitWl.Clone().Name("a1").SimpleReserveQuota("a", "default", now).Obj(),
+				*unitWl.Clone().Name("a2").SimpleReserveQuota("a", "default", now).Obj(),
+				*unitWl.Clone().Name("a3").SimpleReserveQuota("a", "default", now).Obj(),
+			},
+			want: map[string]policy.ConsumedLimits{
+				"/a1": {"first-rule-limit": policy.NewConsumedLimit(firstRuleLimit, policy.GlobalAggregationKey)},
+				"/a2": {"second-rule-limit": policy.NewConsumedLimit(secondRuleLimit, policy.GlobalAggregationKey)},
 			},
 		},
 		"candidates whose preemption is in progress are yielded without limits and take no budget": {
@@ -204,6 +248,20 @@ func TestPreemptionEvaluatorPreemptionLimits(t *testing.T) {
 				*unitWl.Clone().Name("a1").SimpleReserveQuota("a", "default", now).Obj(),
 			},
 			want: map[string]policy.ConsumedLimits{},
+		},
+		"candidate skipped due to Always rule limit can still be selected by InsufficientQuota rule": {
+			preemptionLimits: []kueuealpha.PreemptionLimit{
+				*lowTierRuleLimit1,
+				*anyCQRuleLimit10,
+			},
+			admitted: []kueue.Workload{
+				*unitWl.Clone().Name("a1").Label("tier", "low").SimpleReserveQuota("a", "default", now).Obj(),
+				*unitWl.Clone().Name("a2").Label("tier", "low").SimpleReserveQuota("a", "default", now).Obj(),
+			},
+			want: map[string]policy.ConsumedLimits{
+				"/a1": {"low-tier-limit": policy.NewConsumedLimit(lowTierRuleLimit1, policy.GlobalAggregationKey)},
+				"/a2": {"any-cq-limit": policy.NewConsumedLimit(anyCQRuleLimit10, policy.GlobalAggregationKey)},
+			},
 		},
 	}
 	for name, tc := range cases {
@@ -296,6 +354,14 @@ func TestPreemptionEvaluatorPreemptionLimitsRetryAt(t *testing.T) {
 		Rule("any-cluster-queue-rule", kueuealpha.InsufficientQuota,
 			utiltestingalpha.MakeCandidateSelector(kueuealpha.AnyClusterQueue).Obj(),
 		).Obj()
+	multiRuleSameTriggerConfig := utiltestingalpha.MakePreemptionConfig("multi-rule").
+		Rule("low-tier-rule", kueuealpha.InsufficientQuota,
+			utiltestingalpha.MakeCandidateSelector(kueuealpha.AnyClusterQueue).
+				LabelSelector(&metav1.LabelSelector{MatchLabels: map[string]string{"tier": "low"}}).Obj(),
+		).
+		Rule("any-tier-rule", kueuealpha.InsufficientQuota,
+			utiltestingalpha.MakeCandidateSelector(kueuealpha.AnyClusterQueue).Obj(),
+		).Obj()
 	unitWl := *utiltestingapi.MakeWorkload("unit", "").Request(corev1.ResourceCPU, "1")
 	perPreempteeCQLimit := utiltestingalpha.MakePreemptionLimit("per-preemptee-cq", kueuealpha.ByPreempteeCQLimitAggregation).
 		UID("per-preemptee-cq-uid").
@@ -307,6 +373,10 @@ func TestPreemptionEvaluatorPreemptionLimitsRetryAt(t *testing.T) {
 		UID("zero-b-uid").
 		Limit(0).WindowSeconds(windowSeconds).
 		PreempteeClusterQueueSelector(&metav1.LabelSelector{MatchLabels: map[string]string{"cq": "b"}}).Obj()
+	lowTierRuleLimit := utiltestingalpha.MakePreemptionLimit("low-tier-rule-limit", kueuealpha.GlobalLimitAggregation).
+		Limit(1).WindowSeconds(windowSeconds).RuleNames("low-tier-rule").Obj()
+	anyTierRuleLimit := utiltestingalpha.MakePreemptionLimit("any-tier-rule-limit", kueuealpha.GlobalLimitAggregation).
+		Limit(1).WindowSeconds(windowSeconds).RuleNames("any-tier-rule").Obj()
 
 	type recordedEvent struct {
 		ts       time.Time
@@ -458,6 +528,39 @@ func TestPreemptionEvaluatorPreemptionLimitsRetryAt(t *testing.T) {
 			wantBlocking: &policy.BlockingPreemptionLimit{
 				Limit:       "per-preemptee-cq",
 				Aggregation: kueuealpha.ByPreempteeCQLimitAggregation,
+				RetryAt:     new(now.Add(15 * time.Second)),
+			},
+		},
+		"candidate falling back from exhausted rule does not record its RetryAt, while later skipped candidate records non-expiring BlockingLimit": {
+			config:           multiRuleSameTriggerConfig,
+			preemptionLimits: []kueuealpha.PreemptionLimit{*lowTierRuleLimit, *anyTierRuleLimit},
+			recordedEvents: []recordedEvent{
+				{ts: now.Add(-45 * time.Second), consumed: policy.ConsumedLimits{"low-tier-rule-limit": policy.NewConsumedLimit(lowTierRuleLimit, policy.GlobalAggregationKey)}},
+			},
+			admitted: []kueue.Workload{
+				*unitWl.Clone().Name("a1").Label("tier", "low").SimpleReserveQuota("a", "default", now).Obj(),
+				*unitWl.Clone().Name("a2").SimpleReserveQuota("a", "default", now).Obj(),
+			},
+			wantYielded: []string{"/a1"},
+			wantBlocking: &policy.BlockingPreemptionLimit{
+				Limit:       "any-tier-rule-limit",
+				Aggregation: kueuealpha.GlobalLimitAggregation,
+			},
+		},
+		"candidate blocked on all matched rules in same trigger records BlockingLimit with earliest elapse time": {
+			config:           multiRuleSameTriggerConfig,
+			preemptionLimits: []kueuealpha.PreemptionLimit{*lowTierRuleLimit, *anyTierRuleLimit},
+			recordedEvents: []recordedEvent{
+				{ts: now.Add(-20 * time.Second), consumed: policy.ConsumedLimits{"low-tier-rule-limit": policy.NewConsumedLimit(lowTierRuleLimit, policy.GlobalAggregationKey)}},
+				{ts: now.Add(-45 * time.Second), consumed: policy.ConsumedLimits{"any-tier-rule-limit": policy.NewConsumedLimit(anyTierRuleLimit, policy.GlobalAggregationKey)}},
+			},
+			admitted: []kueue.Workload{
+				*unitWl.Clone().Name("a1").Label("tier", "low").SimpleReserveQuota("a", "default", now).Obj(),
+			},
+			wantRetryAt: new(now.Add(15 * time.Second)),
+			wantBlocking: &policy.BlockingPreemptionLimit{
+				Limit:       "any-tier-rule-limit",
+				Aggregation: kueuealpha.GlobalLimitAggregation,
 				RetryAt:     new(now.Add(15 * time.Second)),
 			},
 		},

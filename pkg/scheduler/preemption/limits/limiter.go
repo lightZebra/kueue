@@ -18,6 +18,7 @@ package limits
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -123,6 +124,7 @@ func selectorOrEverything(ls *metav1.LabelSelector) (labels.Selector, error) {
 // preemptor consumes, or no limits if target's preemption is already in progress.
 func (l *PreemptionLimiter) consumedLimits(
 	preemptor, target *workload.Info,
+	ruleReference policy.PreemptionConfigRuleReference,
 	preemptorCQ, targetCQ *schdcache.ClusterQueueSnapshot,
 ) policy.ConsumedLimits {
 	if l == nil || l.preemptionInProgress(target) {
@@ -131,12 +133,18 @@ func (l *PreemptionLimiter) consumedLimits(
 	consumedLimits := make(policy.ConsumedLimits)
 	for ref, applicable := range l.limits {
 		if applicable.preemptorClusterQueueSelector.Matches(labels.Set(preemptorCQ.Labels)) &&
-			applicable.preempteeClusterQueueSelector.Matches(labels.Set(targetCQ.Labels)) {
+			applicable.preempteeClusterQueueSelector.Matches(labels.Set(targetCQ.Labels)) &&
+			isMatchingRuleNames(applicable, ruleReference) {
 			key := aggregationKey(applicable.limit.Spec.Aggregation, preemptor, target)
 			consumedLimits[ref] = policy.NewConsumedLimit(applicable.limit, key)
 		}
 	}
 	return consumedLimits
+}
+
+func isMatchingRuleNames(applicableLimit applicableLimit, ruleReference policy.PreemptionConfigRuleReference) bool {
+	ruleNames := applicableLimit.limit.Spec.RuleNames
+	return len(ruleNames) == 0 || slices.Contains(ruleNames, string(ruleReference))
 }
 
 // aggregationKey returns the aggregation key that identifies the preemption of

@@ -426,6 +426,12 @@ func TestPreemptionLimitTrackerSync(t *testing.T) {
 	preemptorSelectorUpdated := limitBase.Clone().Generation(2).PreemptorClusterQueueSelector(selector("side", "other")).Obj()
 	preempteeSelectorInitial := limitBase.Clone().PreempteeClusterQueueSelector(selector("side", "preemptee")).Obj()
 	preempteeSelectorCleared := limitBase.Clone().Generation(2).Obj()
+	ruleNamesSingle := limitBase.Clone().RuleNames("test-rule-1").Obj()
+	ruleNamesSingleGen2 := limitBase.Clone().Generation(2).RuleNames("test-rule-1").Obj()
+	ruleNamesTwo := limitBase.Clone().RuleNames("test-rule-1", "test-rule-2").Obj()
+	ruleNamesTwoGen2 := limitBase.Clone().Generation(2).RuleNames("test-rule-1", "test-rule-2").Obj()
+	ruleNamesReorderedGen2 := limitBase.Clone().Generation(2).RuleNames("test-rule-2", "test-rule-1").Obj()
+	ruleNamesReplacedGen2 := limitBase.Clone().Generation(2).RuleNames("test-rule-2").Obj()
 
 	cases := map[string]struct {
 		initial limitEvents
@@ -534,6 +540,37 @@ func TestPreemptionLimitTrackerSync(t *testing.T) {
 			initial:    limitEvents{preempteeSelectorInitial: {"cq-a": {now}}},
 			synced:     preempteeSelectorCleared,
 			want:       limitEvents{preempteeSelectorCleared: nil},
+			wantResult: true,
+		},
+		"should reset events when first ruleName is added": {
+			initial:    limitEvents{limit: {"cq-a": {now}}},
+			synced:     ruleNamesSingleGen2,
+			want:       limitEvents{ruleNamesSingleGen2: nil},
+			wantResult: true,
+		},
+		"should reset events when ruleName is added": {
+			initial:    limitEvents{ruleNamesSingle: {"cq-a": {now}}},
+			synced:     ruleNamesTwoGen2,
+			want:       limitEvents{ruleNamesTwoGen2: nil},
+			wantResult: true,
+		},
+		"should reset events when one of the ruleNames is removed": {
+			initial:    limitEvents{ruleNamesTwo: {"cq-a": {now}}},
+			synced:     ruleNamesSingleGen2,
+			want:       limitEvents{ruleNamesSingleGen2: nil},
+			wantResult: true,
+		},
+		"should keep events when ruleNames are in different order": {
+			initial:      limitEvents{ruleNamesTwo: {"cq-a": {now}}},
+			synced:       ruleNamesReorderedGen2,
+			want:         limitEvents{ruleNamesReorderedGen2: {"cq-a": {now}}},
+			wantResetGen: 1,
+			wantResult:   false,
+		},
+		"should reset events when ruleNames entry got updated": {
+			initial:    limitEvents{ruleNamesSingle: {"cq-a": {now}}},
+			synced:     ruleNamesReplacedGen2,
+			want:       limitEvents{ruleNamesReplacedGen2: nil},
 			wantResult: true,
 		},
 	}

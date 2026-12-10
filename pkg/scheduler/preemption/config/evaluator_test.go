@@ -41,6 +41,7 @@ import (
 	"sigs.k8s.io/kueue/pkg/resources"
 	"sigs.k8s.io/kueue/pkg/scheduler/preemption/config/filters"
 	"sigs.k8s.io/kueue/pkg/scheduler/preemption/policy"
+	"sigs.k8s.io/kueue/pkg/util/orderedgroups"
 	utilslices "sigs.k8s.io/kueue/pkg/util/slices"
 	utiltesting "sigs.k8s.io/kueue/pkg/util/testing"
 	utiltestingalpha "sigs.k8s.io/kueue/pkg/util/testing/v1alpha1"
@@ -917,11 +918,23 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 	}
 
 	unitWl := *utiltestingapi.MakeWorkload("unit", "").Request(corev1.ResourceCPU, "1")
-	candidate := func(name string, indexes map[policy.PreemptionConfigRuleReference][]int) *configurableCandidate {
+	matchedRule := func(ruleReference policy.PreemptionConfigRuleReference, selectorIndexes ...int) policy.MatchedRule {
+		return policy.MatchedRule{
+			RuleReference:   ruleReference,
+			SelectorIndexes: selectorIndexes,
+		}
+	}
+	candidate := func(name string, matchedRules ...policy.MatchedRule) *configurableCandidate {
+		group := orderedgroups.NewOrderedGroups[policy.PreemptionConfigRuleReference, int]()
+		for _, matchedRule := range matchedRules {
+			for _, selectorIndex := range matchedRule.SelectorIndexes {
+				group.Insert(matchedRule.RuleReference, selectorIndex)
+			}
+		}
 		return &configurableCandidate{
 			WlInfo:                    wlInfoWithName(name),
 			ConfigName:                configName,
-			RuleNameToSelectorIndexes: indexes,
+			RuleNameToSelectorIndexes: group,
 		}
 	}
 
@@ -948,8 +961,8 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 			preemptorWl: unitWl.Clone().Name("a-incoming").Obj(),
 			preemptorCq: "a",
 			wantCandidates: []*configurableCandidate{
-				candidate("a1", map[policy.PreemptionConfigRuleReference][]int{"test": {0}}),
-				candidate("a2", map[policy.PreemptionConfigRuleReference][]int{"test": {0}}),
+				candidate("a1", matchedRule("test", 0)),
+				candidate("a2", matchedRule("test", 0)),
 			},
 		},
 		"Candidate match multiple rules": {
@@ -968,8 +981,8 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 			preemptorWl: unitWl.Clone().Name("a-incoming").Obj(),
 			preemptorCq: "a",
 			wantCandidates: []*configurableCandidate{
-				candidate("a1", map[policy.PreemptionConfigRuleReference][]int{"test1": {0}, "test2": {0}}),
-				candidate("a2", map[policy.PreemptionConfigRuleReference][]int{"test1": {0}, "test2": {0}}),
+				candidate("a1", matchedRule("test1", 0), matchedRule("test2", 0)),
+				candidate("a2", matchedRule("test1", 0), matchedRule("test2", 0)),
 			},
 		},
 		"Candidate match multiple rules related to the trigger": {
@@ -992,8 +1005,8 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 			preemptorCq: "a",
 			trigger:     kueuealpha.InsufficientQuota,
 			wantCandidates: []*configurableCandidate{
-				candidate("a1", map[policy.PreemptionConfigRuleReference][]int{"test2": {0}, "test3": {0}}),
-				candidate("a2", map[policy.PreemptionConfigRuleReference][]int{"test2": {0}, "test3": {0}}),
+				candidate("a1", matchedRule("test2", 0), matchedRule("test3", 0)),
+				candidate("a2", matchedRule("test2", 0), matchedRule("test3", 0)),
 			},
 		},
 		"Candidates match multiple selectors": {
@@ -1010,8 +1023,8 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 			preemptorWl: unitWl.Clone().Name("a-incoming").Obj(),
 			preemptorCq: "a",
 			wantCandidates: []*configurableCandidate{
-				candidate("a1", map[policy.PreemptionConfigRuleReference][]int{"test": {0, 1}}),
-				candidate("a2", map[policy.PreemptionConfigRuleReference][]int{"test": {0, 1}}),
+				candidate("a1", matchedRule("test", 0, 1)),
+				candidate("a2", matchedRule("test", 0, 1)),
 			},
 		},
 		"Candidate matches only the second selector": {
@@ -1031,7 +1044,7 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 			preemptorWl: unitWl.Clone().Name("a-incoming").Obj(),
 			preemptorCq: "a",
 			wantCandidates: []*configurableCandidate{
-				candidate("a1", map[policy.PreemptionConfigRuleReference][]int{"test": {1}}),
+				candidate("a1", matchedRule("test", 1)),
 			},
 		},
 	}
@@ -1083,6 +1096,7 @@ func TestPreemptionEvaluatorSelectorIndexes(t *testing.T) {
 				cmpopts.AcyclicTransformer("Info", func(wlInfo *workload.Info) string {
 					return wlInfo.Obj.Name
 				}),
+				cmp.AllowUnexported(orderedgroups.OrderedGroups[policy.PreemptionConfigRuleReference, int]{}),
 				// Sort candidates by name to have consistent output
 				cmpopts.SortSlices(func(a, b *configurableCandidate) bool {
 					return a.WlInfo.Obj.Name < b.WlInfo.Obj.Name

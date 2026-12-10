@@ -130,6 +130,8 @@ func TestNewPreemptionLimiter(t *testing.T) {
 }
 
 func TestPreemptionLimiterConsumedLimits(t *testing.T) {
+	const testRuleReference = "ruleReference"
+
 	preemptorCQ := &schdcache.ClusterQueueSnapshot{Name: "preempting-cq", Labels: map[string]string{"side": "preempting"}}
 	targetCQ := &schdcache.ClusterQueueSnapshot{Name: "preempted-cq", Labels: map[string]string{"side": "preempted"}}
 	preemptor := &workload.Info{Obj: utiltestingapi.MakeWorkload("preemptor", "ns").Obj(), ClusterQueue: "preempting-cq"}
@@ -140,6 +142,8 @@ func TestPreemptionLimiterConsumedLimits(t *testing.T) {
 		PreemptorClusterQueueSelector(&metav1.LabelSelector{MatchLabels: map[string]string{"side": "preempting"}}).Obj()
 	preempteeCQLimit := utiltestingalpha.MakePreemptionLimit("preemptee-cq", kueuealpha.ByPreempteeCQLimitAggregation).WindowSeconds(60).
 		PreempteeClusterQueueSelector(&metav1.LabelSelector{MatchLabels: map[string]string{"side": "preempted"}}).Obj()
+	globalLimitWithRuleName := utiltestingalpha.MakePreemptionLimit("matching-rule", kueuealpha.GlobalLimitAggregation).WindowSeconds(60).
+		RuleNames("otherRule", testRuleReference).Obj()
 
 	cases := map[string]struct {
 		preemptionLimits []kueuealpha.PreemptionLimit
@@ -174,6 +178,17 @@ func TestPreemptionLimiterConsumedLimits(t *testing.T) {
 				"preemptee-cq":       policy.NewConsumedLimit(preempteeCQLimit, "preempted-cq"),
 			},
 		},
+		"limits matching the ruleName are consumed, limits for other rules are not": {
+			preemptionLimits: []kueuealpha.PreemptionLimit{
+				*globalLimit,
+				*globalLimitWithRuleName,
+				*utiltestingalpha.MakePreemptionLimit("other-rule", kueuealpha.GlobalLimitAggregation).WindowSeconds(60).
+					RuleNames("otherRule").Obj(),
+			},
+			want: policy.ConsumedLimits{
+				"global":        policy.NewConsumedLimit(globalLimit, policy.GlobalAggregationKey),
+				"matching-rule": policy.NewConsumedLimit(globalLimitWithRuleName, policy.GlobalAggregationKey)},
+		},
 		"evicted target consumes nothing": {
 			preemptionLimits: []kueuealpha.PreemptionLimit{*globalLimit},
 			target: &workload.Info{
@@ -205,7 +220,7 @@ func TestPreemptionLimiterConsumedLimits(t *testing.T) {
 			if tc.nilLimiter {
 				limiter = nil
 			}
-			got := limiter.consumedLimits(preemptor, cmp.Or(tc.target, target), preemptorCQ, targetCQ)
+			got := limiter.consumedLimits(preemptor, cmp.Or(tc.target, target), testRuleReference, preemptorCQ, targetCQ)
 			if diff := gocmp.Diff(tc.want, got, gocmp.AllowUnexported(policy.ConsumedLimit{}), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("Unexpected consumed limits (-want,+got):\n%s", diff)
 			}

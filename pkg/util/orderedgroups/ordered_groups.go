@@ -37,6 +37,12 @@ func (om *OrderedGroups[K, V]) Insert(key K, value V) {
 	om.groups[key] = append(om.groups[key], value)
 }
 
+// Has reports whether a group exists for the given key.
+func (om *OrderedGroups[K, V]) Has(key K) bool {
+	_, ok := om.groups[key]
+	return ok
+}
+
 // InOrder iterates over the collected groups in order of insertion.
 func (om *OrderedGroups[K, V]) InOrder(yield func(K, []V) bool) {
 	for _, k := range om.insertionOrder {
